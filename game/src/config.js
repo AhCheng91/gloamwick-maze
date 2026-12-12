@@ -8,21 +8,30 @@ export const WALL_H = 20; // px a wall rises toward the screen top (2.5D extrusi
 export const PAL = {
   void: '#08070f',
   floor: '#171129',
+  floorLitUp: '#211a3f',
+  tintLitUp: '#2a2150',
   grout: '#251c3d',
   crack: '#0d0918',
   moss: '#23324a',
   wallTop: '#3a2f57',
+  wallTopLit: '#55458a',
   wallSide: '#211a35',
+  wallSideLit: '#392b5c',
   wallEdge: '#6b57a0',
+  wallEdgeLit: '#a88ef0',
   wallRune: '#8a6fd0',
   dark: '#05040c',
   lightCore: '#ffd9a0',
   lightMid: '#ff8a2b',
   gate: '#46e6d8',
+  gateDim: '#1f6f72',
+  gateEdge: '#8ffcf2',
   key: '#ffd166',
+  keyEdge: '#fff3c4',
   danger: '#c06bff',
   strike: '#ff3d7f',
   cloak: '#f4e9d8',
+  cloakShadow: '#cfc2ab',
   hood: '#241d33',
   gold: '#d8c284',
   hudGlass: '#0d0b18',
@@ -30,6 +39,79 @@ export const PAL = {
   oil: '#ffb347',
   oilLow: '#ff5340',
   flare: '#ff9a3d',
+  flarePoolEdge: '#ff6a1f',
+  weather: '#9db4ff',
+  firefly: '#ffe9b0',
+  text: '#efe9f8',
+  textMuted: '#9a8fc0',
+  textDim: '#6d6391',
+  cream: '#f4e9d8',
+};
+
+/** Fonts: Georgia/serif for titles, ui-monospace for numbers and labels. */
+export const FONT_TITLE = '"Georgia", "Times New Roman", serif';
+export const FONT_MONO = 'ui-monospace, "SF Mono", "Cascadia Mono", "Roboto Mono", Menlo, Consolas, monospace';
+export const FONT_SANS = '"Segoe UI", system-ui, Arial, sans-serif';
+
+/** HUD geometry: the fixed logical canvas is 1280x720. */
+export const HUD = {
+  panel: { x: 26, y: 22, w: 240, h: 58, r: 10 },
+  levelY: 41,
+  levelSize: 28,
+  levelFont: FONT_TITLE,
+  socketsY: 52,
+  socketSize: 16,
+  timeX: 1254,
+  timeSize: 28,
+  rowsFont: FONT_MONO,
+  rowsPad: 14,
+  hintText: 'Move with WASD or the arrow keys — the ring points to the nearest key',
+  hintSize: 17,
+  hintMs: 4200,
+  hintFadeMs: 700,
+  bar: { x: 30, y: 682, w: 292, h: 20, r: 6, innerPad: 3 },
+  labelOil: 'OIL',
+  pips: { x: 342, y: 678, size: 20, gap: 14 },
+  minimap: { size: 216, x: 1280 - 216 - 26, y: 720 - 216 - 26, r: 14, font: 9, cell: 4, inset: 16 },
+};
+
+export const CARD = {
+  w: 640,
+  h: 408,
+  titleY: 106,
+  titleSize: 54,
+  lineH: 30,
+  blockX: 330,
+  valueX: 448,
+  scoreY: 318,
+  scoreSize: 40,
+  promptY: 384,
+};
+
+export const TITLE = {
+  factor: 0.9,
+  far: 1.4,
+  close: 0.18,
+  fadeOutSec: 0.45,
+  titleSize: 88,
+  subtitleSize: 24,
+  dripSize: 5,
+};
+
+export const GRAIN = {
+  alpha: 0.05,
+  size: 112,
+};
+
+export const FOOT = {
+  threshold: 210,
+  counter: 0.012,
+  bootY: 8,
+  bootSize: 10,
+  dust: { xy: 4, r: 2.4, count: 40 },
+  puffs: 7,
+  puffY: 5,
+  cavern: 0.14,
 };
 
 export const MAZE = {

@@ -63,3 +63,10 @@ export function screenToWorld(cam, sx, sy) {
     y: (sy - VIEW.H / 2) / cam.zoom + cam.y,
   };
 }
+
+/** World rectangle the camera sees (unclamped), so the scene can cull what is off screen. */
+export function viewRect(cam) {
+  const halfW = VIEW.W / 2 / cam.zoom;
+  const halfH = VIEW.H / 2 / cam.zoom;
+  return { x0: cam.x - halfW, y0: cam.y - halfH, x1: cam.x + halfW, y1: cam.y + halfH };
+}

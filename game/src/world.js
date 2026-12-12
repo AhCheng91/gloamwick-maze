@@ -9,6 +9,7 @@ import { bfsDistances, generateMaze, isSolid, openDegree } from './maze.js';
 import { createRng } from './rng.js';
 
 export const EV = {
+  NONE: 0,
   KEY: 1,
   FLASK: 2,
   FLARE_CAST: 4,
@@ -49,6 +50,9 @@ export function circleHitsSolid(maze, x, y, r) {
 
 export function createWorld(seed) {
   const world = { seed: seed >>> 0 };
+  world.reset = (nextSeed) => resetRun(world, nextSeed ?? world.seed);
+  world.startLevel = (level) => startLevel(world, level);
+  world.step = (dt, ctl) => stepWorld(world, dt, ctl);
   resetRun(world, world.seed);
   return world;
 }
@@ -452,6 +456,7 @@ export function stepWorld(world, dt, ctl) {
   world.invuln = Math.max(0, world.invuln - dt);
   world.strikeFlash = Math.max(0, world.strikeFlash - dt);
   world.lanternDim = Math.max(0, world.lanternDim - dt);
+  world.shake = Math.max(0, world.shake - dt * 2.4);
 
   if (world.clearT >= 0) {
     world.clearT += dt;
