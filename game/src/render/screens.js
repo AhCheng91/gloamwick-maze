@@ -117,7 +117,7 @@ export function paintLevelClear(ctx, world, stats) {
   ctx.lineTo(CARD.valueX + 16, ry);
   ctx.stroke();
   ctx.globalAlpha = 1;
-  text(ctx, `SCORE ${s.score}`, VIEW.W / 2, ry + 86, CARD.scoreSize, PAL.text, 'center', FONT_TITLE);
+  text(ctx, `SCORE ${s.score}`, VIEW.W / 2, ry + 72, CARD.scoreSize, PAL.text, 'center', FONT_TITLE);
   text(ctx, 'any key — on to the next level', VIEW.W / 2, y + CARD.promptY, 19, PAL.textMuted, 'center', FONT_MONO);
 }
 

@@ -309,6 +309,29 @@ function forceExplore(world) {
  * Build the state for a named shot scene on a fresh world and return the camera framing
  * {cx, cy, zoom}. The world is left holding; main.js paints it and exposes __shotInfo.
  */
+/** Put the player on the open tile closest to the level's middle (the cover's composition). */
+function moveToMiddle(world) {
+  const maze = world.maze;
+  const mx = Math.floor(maze.w / 2);
+  const my = Math.floor(maze.h / 2);
+  let best = null;
+  let bestD = Infinity;
+  for (let y = 1; y < maze.h - 1; y += 1) {
+    for (let x = 1; x < maze.w - 1; x += 1) {
+      if (maze.solid[y * maze.w + x] === 1) continue;
+      const d = (x - mx) ** 2 + (y - my) ** 2;
+      if (d < bestD) { bestD = d; best = { x, y }; }
+    }
+  }
+  if (!best) return;
+  world.player.x = (best.x + 0.5) * TILE;
+  world.player.y = (best.y + 0.5) * TILE;
+  world.player.vx = 0;
+  world.player.vy = 0;
+}
+
+const SHOT_PUNCH = 2.0;
+
 export function stageShot(name, world) {
   const levels = { cover: 4, hunt: 5, keys: 3, clear: 3 };
   const level = levels[name] ?? 1;
@@ -322,6 +345,9 @@ export function stageShot(name, world) {
     // the last key with the gate's glow around a turn. Oil ~68, the minimap well explored.
     forceExplore(world);
     while (world.keysHeld < 2 && world.oil > 25 && world.time < 130) pilot(world, 30, null);
+    // Stand at the open tile nearest the level's middle: the lantern is what the cover shows, and
+    // the maze should surround it on every side instead of pressing it against a frame edge.
+    moveToMiddle(world);
     world.time = 90;
     world.oil = 68;
   } else if (name === 'hunt') {
@@ -359,18 +385,23 @@ export function stageShot(name, world) {
     pilot(world, MAX_SECONDS, EV.CLEAR);
   }
 
-  // Cover zoom for the shot framing: fill the view on the tighter axis (never below 1:1, never
-  // past the cap), so the maze covers the frame instead of leaving a void beside it.
+  // Whole-level framing for the shot scenes: the tighter axis fits inside the view, so a frame
+  // shows the maze in full (layout, keys, gate and the lantern pool) instead of a crop of wall.
   const maze = world.maze;
   const cols = maze.w;
   const rows = maze.h;
-  const fit = Math.max(VIEW.W / (cols * TILE), VIEW.H / (rows * TILE));
-  const zoom = Math.min(CAMERA.zoomMax ?? 3.4, Math.max(fit, 1));
-  // A level smaller than the view (fit at or below 1:1) is centred on its own middle; a larger
-  // one centres on the scene's point of interest (the player, or the level centre for the clear).
-  const whole = fit <= 1;
-  const cx = whole ? cols * TILE / 2 : world.player.x;
-  const cy = whole ? rows * TILE / 2 : world.player.y;
+  const fit = Math.min(VIEW.W / (cols * TILE), VIEW.H / (rows * TILE));
+  // A gentle punch-in on the tighter axis: the level keeps its whole silhouette while filling
+  // more of the frame, and the camera sits on the level's middle where the lantern is.
+  const zoom = Math.min(CAMERA.zoomMax ?? 3.4, fit * SHOT_PUNCH);
+  // The camera sits on the player (the lantern is the subject), clamped so the frame never runs
+  // far past the level's own edge; a level that is smaller than the view stays centred.
+  const halfW = VIEW.W / 2 / zoom;
+  const halfH = VIEW.H / 2 / zoom;
+  const lw = cols * TILE;
+  const lh = rows * TILE;
+  const cx = lw <= halfW * 2 ? lw / 2 : Math.min(Math.max(world.player.x, halfW), lw - halfW);
+  const cy = lh <= halfH * 2 ? lh / 2 : Math.min(Math.max(world.player.y, halfH), lh - halfH);
   const frame = { cx, cy, zoom };
   if (name === 'clear') frame.card = true;
   return frame;

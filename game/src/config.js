@@ -73,21 +73,21 @@ export const HUD = {
   hintFadeMs: 700,
   bar: { x: 30, y: 682, w: 292, h: 20, r: 6, innerPad: 3 },
   labelOil: 'OIL',
-  pips: { x: 342, y: 678, size: 20, gap: 14 },
+  pips: { x: 346, y: 670, size: 20, gap: 26 },
   minimap: { size: 216, x: 1280 - 216 - 26, y: 720 - 216 - 26, r: 14, font: 9, cell: 4, inset: 16 },
 };
 
 export const CARD = {
-  w: 640,
-  h: 408,
+  w: 700,
+  h: 440,
   titleY: 106,
   titleSize: 54,
-  lineH: 30,
-  blockX: 330,
-  valueX: 448,
+  lineH: 32,
+  blockX: 372,
+  valueX: 906,
   scoreY: 318,
   scoreSize: 40,
-  promptY: 384,
+  promptY: 418,
 };
 
 export const TITLE = {
