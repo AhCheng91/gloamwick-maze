@@ -1,10 +1,25 @@
 // Camera: smooth follow with a look-ahead toward the player's motion, clamped to the level's
 // pixel bounds, plus impact shake and a slow zoom-in on level clear. Pure state, no canvas work;
 // render modules read x/y/zoom and the shake offset.
-import { CAMERA, VIEW } from './config.js';
+import { CAMERA, TILE, VIEW } from './config.js';
 
 export function createCamera() {
   return { x: 0, y: 0, zoom: 1, shake: 0, t: 0 };
+}
+
+/**
+ * A zoom that makes a level fill the viewport, capped so a large level still scrolls.
+ * For a small level the whole thing sits inside the view even at the cap; for a large one it
+ * never exceeds the cap, the follow clamps as normal and the level scrolls with the player.
+ */
+export function fitZoom(maze) {
+  const maxFit = Math.max(VIEW.W / (maze.w * TILE), VIEW.H / (maze.h * TILE));
+  return Math.min(CAMERA.fitCap, Math.max(maxFit, CAMERA.minFitZoom));
+}
+
+/** A zoom that shows the WHOLE level at once (both axes fit), for overview scenes and the card. */
+export function fullFitZoom(maze) {
+  return Math.min(VIEW.W / (maze.w * TILE), VIEW.H / (maze.h * TILE));
 }
 
 /** Place the camera on a point immediately (level start, respawn). */

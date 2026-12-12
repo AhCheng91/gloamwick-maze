@@ -5,6 +5,7 @@
 // walking there. The autopilot and flood are exported too, so main.js can drive a scripted
 // play-through of every level to prove the run is completable.
 import { SHADE, STEP, TILE } from './config.js';
+import { fullFitZoom } from './camera.js';
 import { isSolid } from './maze.js';
 import { createShade } from './shades.js';
 import { EV, compassTarget } from './world.js';
@@ -354,8 +355,13 @@ export function stageShot(name, world) {
     walkToNearGate(world);
     forceExplore(world);
   } else if (name === 'clear') {
-    // The genuine clear moment: walk every key, then step into the open gate.
+    // The genuine clear moment: walk every key, then step into the open gate. The maze is
+    // revealed and the level stats set, ready for the results card main.js paints over it.
     pilot(world, MAX_SECONDS, EV.CLEAR);
+    const maze = world.maze;
+    const cx = maze.w * TILE / 2;
+    const cy = maze.h * TILE / 2;
+    return { cx, cy, zoom: fullFitZoom(maze), card: true };
   }
 
   return { cx: world.player.x, cy: world.player.y, zoom: 1 };

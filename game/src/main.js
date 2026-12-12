@@ -8,7 +8,7 @@
 import { AUDIO, PLAYER, STEP, TILE, TITLE, VIEW } from './config.js';
 import { createWorld, EV, setHint, stepWorld } from './world.js';
 import { ACT, createInput } from './input.js';
-import { applyCamera, createCamera, screenToWorld, snapCamera, updateCamera } from './camera.js';
+import { applyCamera, createCamera, fitZoom, screenToWorld, snapCamera, updateCamera } from './camera.js';
 import { paintScene } from './render/scene.js';
 import { paintDarkness, paintGlow, paintGrain, paintVignette } from './render/lighting.js';
 import { paintHud } from './render/hud.js';
@@ -79,6 +79,7 @@ function main() {
   let shotZoom = 1;
   let shotCx = 0;
   let shotCy = 0;
+  let shotCard = false;
   let pendingThrows = [];
   let gateShimmerGap = 0;
   let stepGap = 0;
@@ -265,8 +266,10 @@ function main() {
       const maze = world.maze;
       const lw = maze.w * TILE;
       const lh = maze.h * TILE;
+      // Fit the level: a small maze is zoomed in so it fills the view, a large one scrolls.
+      const base = screen === SCREEN.CLEAR ? 1 : fitZoom(maze);
       updateCamera(cam, STEP, world.player.x, world.player.y, world.player.vx, world.player.vy,
-        lw, lh, screen === SCREEN.CLEAR ? 1.14 : 1, world.shake);
+        lw, lh, screen === SCREEN.CLEAR ? base * CAMERA.clearZoom : base, world.shake);
     }
     applyCamera(ctx, cam);
   }
@@ -279,6 +282,7 @@ function main() {
     ctx.setTransform(s, 0, 0, s, ox, oy);
 
     // The world, lit by scene-level light; the darkness veil then cuts it.
+    const isClearView = screen === SCREEN.CLEAR || (screen === SCREEN.SHOT && shotCard);
     ctx.save();
     applyCameraTo(ctx, now);
     paintScene(ctx, world, cam);
@@ -287,7 +291,7 @@ function main() {
     ctx.save();
     applyCameraTo(ctx, now);
     paintGlow(ctx, world, cam);
-    paintDarkness(ctx, world, cam, screen === SCREEN.CLEAR);
+    paintDarkness(ctx, world, cam, isClearView);
     ctx.restore();
 
     // Screen-space overlays.
@@ -307,6 +311,8 @@ function main() {
       ctx.fillStyle = `rgba(255,255,255,${0.5 * flood})`;
       ctx.fillRect(0, 0, VIEW.W, VIEW.H);
       if (t * 1000 > CLEAR_FLOOD_MS * 0.25) paintLevelClear(ctx, world, world.levelStats);
+    } else if (screen === SCREEN.SHOT && shotCard) {
+      paintLevelClear(ctx, world, world.levelStats);
     } else if (screen === SCREEN.OVER) {
       const t = (performance.now() - screenStart) / 1000;
       ctx.fillStyle = `rgba(8,7,15,${Math.min(1, t * 1000 / OVER_FADE_MS) * 0.6})`;
@@ -326,6 +332,7 @@ function main() {
     shotZoom = view.zoom;
     shotCx = view.cx;
     shotCy = view.cy;
+    shotCard = view.card === true;
     window.__shotInfo = () => ({
       level: world.level,
       time: Number(world.time.toFixed(2)),

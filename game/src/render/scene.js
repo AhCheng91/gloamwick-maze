@@ -3,12 +3,16 @@
 // that gather in the light, and the living things — the cloaked lamplighter with his compass
 // ring, the gate, rune keys, oil flasks, flares and shades. Everything is deterministic from
 // the world's clock, so a seed and a moment make exactly one frame.
-import { LIGHT, PAL, PLAYER, TILE, WALL_H } from '../config.js';
+import { LIGHT, PAL, PLAYER, TILE } from '../config.js';
 import { hash2 } from '../rng.js';
 import { lanternRadius as lanternLightRadius } from '../world.js';
 import { viewRect } from '../camera.js';
+import { paintVoid } from './lighting.js';
 
 // ---- colour helpers ----
+
+const WALL_TOP_H = 12; // the lit top face's rise above a wall tile
+const WALL_FACE_H = 14; // the south face band at the bottom of the wall tile
 
 const RGB = new Map();
 function rgb(hex) {
@@ -127,40 +131,47 @@ function drawWall(ctx, world, maze, tx, ty, lit) {
   const py = ty * TILE;
   const h = hash2(tx, ty, maze.seed ^ 0x1234);
   const northOpen = ty > 0 && maze.solid[(ty - 1) * maze.w + tx] === 0;
-  const southOpen = ty + 1 < maze.h && maze.solid[(ty + 1) * maze.w + tx] === 0;
-  // Footprint: fill the tile so wall mass reads solid from any angle.
-  ctx.fillStyle = mix(PAL.wallSide, PAL.wallTop, 0.25 + h * 0.2);
+
+  // One filled mass for the whole cell: this wall body reads as solid stone, so adjacent wall
+  // cells join seamlessly into corridors — no per-cell floating bars.
+  ctx.fillStyle = mix('#241c3c', '#332a52', h);
   ctx.fillRect(px, py, TILE, TILE);
+
+  const topFace = mix(PAL.wallTop, PAL.wallTopLit, Math.min(1, lit * 1.05 + 0.28));
   if (northOpen) {
-    // The lit top face rises up out of the tile.
-    ctx.fillStyle = mix(PAL.wallTop, PAL.wallTopLit, Math.min(1, lit * 1.1));
-    ctx.fillRect(px, py - WALL_H, TILE, TILE);
-    if (lit > 0.04) {
-      ctx.globalAlpha = 0.4 + lit * 0.6;
-      ctx.strokeStyle = mix(PAL.wallEdge, PAL.wallEdgeLit, lit);
-      ctx.lineWidth = 1.4;
-      ctx.strokeRect(px + 0.7, py - WALL_H + 0.7, TILE - 1.4, TILE - 1.4);
+    // The lit top face rises out of the tile.
+    ctx.fillStyle = topFace;
+    ctx.fillRect(px, py - 12, TILE, 12);
+    // A thin lighter brim along the north edge.
+    if (lit > 0.03) {
+      ctx.globalAlpha = 0.35 + lit * 0.55;
+      ctx.fillStyle = mix(PAL.wallEdge, PAL.wallEdgeLit, lit);
+      ctx.fillRect(px + 1, py - 12, TILE - 2, 1.4);
       ctx.globalAlpha = 1;
     }
+  } else {
+    // Interior wall face away from a corridor just reads slightly dimmer so it stays solid.
+    ctx.fillStyle = mix(PAL.wallTop, PAL.wallTopLit, Math.min(1, lit * 0.3));
+    ctx.fillRect(px, py, TILE, WALL_TOP_H);
   }
-  if (southOpen) {
-    // The face toward the screen centre catches a faint wash of light.
-    ctx.fillStyle = mix(PAL.wallSide, PAL.wallSideLit, Math.min(1, lit * 0.85));
-    ctx.fillRect(px, py, TILE, WALL_H);
-    if (lit > 0.04) {
-      ctx.globalAlpha = 0.3;
-      ctx.strokeStyle = PAL.wallEdge;
-      ctx.lineWidth = 1.2;
-      ctx.beginPath();
-      ctx.moveTo(px, py);
-      ctx.lineTo(px + TILE, py);
-      ctx.stroke();
-      ctx.globalAlpha = 1;
-    }
-  }
+
+  // The face that meets the corridor floor: darker south band so walls have weight, plus the
+  // faint outline where the wall meets floor so the corridor boundary reads.
+  const south = mix(PAL.wallSide, PAL.wallFaceLit, Math.min(1, lit * 0.7));
+  ctx.fillStyle = south;
+  ctx.fillRect(px, py, TILE, WALL_FACE_H);
+  ctx.globalAlpha = lit > 0.03 ? 0.5 + lit * 0.5 : 0.3;
+  ctx.strokeStyle = PAL.wallEdge;
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(px, py + WALL_FACE_H);
+  ctx.lineTo(px + TILE, py + WALL_FACE_H);
+  ctx.stroke();
+  ctx.globalAlpha = 1;
 }
 
 function drawMaze(ctx, world, cam, maze) {
+  paintVoid(ctx, cam);
   const tint = visibleTiles(cam, maze);
   drawFloor(ctx, world, maze, tint);
   for (let ty = tint.y0; ty <= tint.y1; ty += 1) {

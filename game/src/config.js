@@ -7,18 +7,19 @@ export const WALL_H = 20; // px a wall rises toward the screen top (2.5D extrusi
 
 export const PAL = {
   void: '#08070f',
-  floor: '#171129',
-  tint: '#120f26',
-  floorLitUp: '#211a3f',
-  tintLitUp: '#2a2150',
+  floor: '#2a2049',
+  tint: '#1c1536',
+  floorLitUp: '#3b2d63',
+  tintLitUp: '#4a3977',
   grout: '#251c3d',
   crack: '#0d0918',
   moss: '#23324a',
-  wallTop: '#3a2f57',
-  wallTopLit: '#55458a',
+  wallTop: '#3f3361',
+  wallTopLit: '#645090',
   wallSide: '#211a35',
+  wallFaceLit: '#463767',
   wallSideLit: '#392b5c',
-  wallEdge: '#6b57a0',
+  wallEdge: '#555e94',
   wallEdgeLit: '#a88ef0',
   wallRune: '#8a6fd0',
   dark: '#05040c',
@@ -150,8 +151,8 @@ export const LIGHT = {
   rMinCells: 1.2, // at empty oil
   flickerCalm: 0.035, // flicker amplitude at full oil
   flickerWorst: 0.17, // at empty oil
-  ambientDark: 0.94, // darkness alpha far from the lantern
   revealDark: 0.22, // darkness alpha on the level-clear reveal
+  ambient: 0.5, // cold ambient veil strength everywhere (0..1); ~12-18% floors beyond the lamp
   flareCells: 4,
   poolAlpha: 0.18, // soft pool a burning flare casts
 };
@@ -224,6 +225,8 @@ export const CAMERA = {
   clearZoom: 1.12,
   zoomRate: 2.2,
   shakeDecay: 3.2, // 1/s
+  minFitZoom: 1.15, // smallest zoom a level may be shown at, so even a big maze fills more view
+  fitCap: 3.2,     // ...and the largest, so the tiniest levels still frame and big ones scroll
 };
 
 /** Grid side length in cells for a level: 11, 13, 15, 17, 19, 21, then stays 21. */
