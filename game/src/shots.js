@@ -4,8 +4,7 @@
 // same seed always gives the same frame. Nothing is drawn by faking it; objects are only placed by
 // walking there. The autopilot and flood are exported too, so main.js can drive a scripted
 // play-through of every level to prove the run is completable.
-import { SHADE, STEP, TILE } from './config.js';
-import { fullFitZoom } from './camera.js';
+import { CAMERA, SHADE, STEP, TILE, VIEW } from './config.js';
 import { isSolid } from './maze.js';
 import { createShade } from './shades.js';
 import { EV, compassTarget } from './world.js';
@@ -358,11 +357,21 @@ export function stageShot(name, world) {
     // The genuine clear moment: walk every key, then step into the open gate. The maze is
     // revealed and the level stats set, ready for the results card main.js paints over it.
     pilot(world, MAX_SECONDS, EV.CLEAR);
-    const maze = world.maze;
-    const cx = maze.w * TILE / 2;
-    const cy = maze.h * TILE / 2;
-    return { cx, cy, zoom: fullFitZoom(maze), card: true };
   }
 
-  return { cx: world.player.x, cy: world.player.y, zoom: 1 };
+  // Cover zoom for the shot framing: fill the view on the tighter axis (never below 1:1, never
+  // past the cap), so the maze covers the frame instead of leaving a void beside it.
+  const maze = world.maze;
+  const cols = maze.w;
+  const rows = maze.h;
+  const fit = Math.max(VIEW.W / (cols * TILE), VIEW.H / (rows * TILE));
+  const zoom = Math.min(CAMERA.zoomMax ?? 3.4, Math.max(fit, 1));
+  // A level smaller than the view (fit at or below 1:1) is centred on its own middle; a larger
+  // one centres on the scene's point of interest (the player, or the level centre for the clear).
+  const whole = fit <= 1;
+  const cx = whole ? cols * TILE / 2 : world.player.x;
+  const cy = whole ? rows * TILE / 2 : world.player.y;
+  const frame = { cx, cy, zoom };
+  if (name === 'clear') frame.card = true;
+  return frame;
 }
