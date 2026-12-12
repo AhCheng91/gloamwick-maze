@@ -2,7 +2,7 @@
 // pips bottom-left, the minimap bottom-right, and a centre-bottom hint line that fades. The little
 // compass ring around the player's feet points at the next key — the minimap's cold dark is kept
 // readable by drawing only explored corridors, the gate at once and keys when discovered.
-import { FONT_MONO, FONT_TITLE, HUD, LIGHT, OIL, PAL, TILE, VIEW } from '../config.js';
+import { FONT_MONO, FONT_SANS, FONT_TITLE, HUD, LIGHT, OIL, PAL, TILE, VIEW } from '../config.js';
 import { compassTarget } from '../world.js';
 import { mix } from './scene.js';
 

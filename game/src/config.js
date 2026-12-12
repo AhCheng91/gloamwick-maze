@@ -8,6 +8,7 @@ export const WALL_H = 20; // px a wall rises toward the screen top (2.5D extrusi
 export const PAL = {
   void: '#08070f',
   floor: '#171129',
+  tint: '#120f26',
   floorLitUp: '#211a3f',
   tintLitUp: '#2a2150',
   grout: '#251c3d',
