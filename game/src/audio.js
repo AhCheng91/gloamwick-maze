@@ -83,7 +83,7 @@ function noiseDrum(peak, dur, freq, q, pan) {
   filter.frequency.value = freq;
   filter.Q.value = q;
   const g = ac.createGain();
-  env(g, peak, 0.006, dur);
+  env(g.gain, peak, 0.006, dur);
   const panner = ac.createStereoPanner();
   panner.pan.value = pan;
   src.connect(filter).connect(g).connect(panner).connect(sfxBus);
@@ -98,7 +98,7 @@ function tone(freq0, freq1, dur, peak, pan, shape = 'sine') {
   osc.frequency.setValueAtTime(freq0, now());
   osc.frequency.exponentialRampToValueAtTime(Math.max(freq1, 1), now() + dur);
   const g = ac.createGain();
-  env(g, peak, 0.02, dur);
+  env(g.gain, peak, 0.02, dur);
   if (pan === undefined) {
     osc.connect(g).connect(sfxBus);
   } else {
