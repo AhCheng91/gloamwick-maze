@@ -45,8 +45,13 @@ function labelValue(ctx, label, value, x, y, valueColor) {
   text(ctx, value, CARD.valueX, y, 26, valueColor ?? PAL.text, 'right', FONT_MONO);
 }
 
-/** Title card: the name in a strong serif, a thin rule, a subtitle, and "press any key". */
-export function paintTitle(ctx, t, showsPrompt) {
+/**
+ * Title card: the name in a strong serif, a thin rule, a subtitle, and "press any key".
+ * `alpha` (0..1) lets main.js dissolve the title into the lit maze after a fresh run.
+ */
+export function paintTitle(ctx, t, showsPrompt, alpha = 1) {
+  ctx.save();
+  ctx.globalAlpha = alpha;
   const g = ctx.createLinearGradient(0, VIEW.H * TITLE.far, 0, VIEW.H);
   g.addColorStop(0, '#0d0a1e');
   g.addColorStop(1, '#08070f');
@@ -57,24 +62,25 @@ export function paintTitle(ctx, t, showsPrompt) {
   for (let i = 0; i < 12; i += 1) {
     const h = i * 0.61;
     const x = VIEW.W / 2 - 360 + (h % 1) * 720;
-    ctx.globalAlpha = 0.4 * (0.5 + 0.5 * Math.abs(Math.sin(t * 2 + i)));
+    ctx.globalAlpha = alpha * 0.4 * (0.5 + 0.5 * Math.abs(Math.sin(t * 2 + i)));
     const y = (t * 26 + (h % 1) * 520 + 120) % (VIEW.H * 0.4);
     const s = 1 + (h % 1) * 2;
     ctx.fillRect(x, y, s, s + 4);
   }
-  ctx.globalAlpha = 1;
+  ctx.globalAlpha = alpha;
   text(ctx, 'GLOAMWICK', VIEW.W / 2, VIEW.H * TITLE.close + 34, TITLE.titleSize, PAL.text, 'center', FONT_TITLE);
   ctx.strokeStyle = PAL.gold;
-  ctx.globalAlpha = 0.7;
+  ctx.globalAlpha = 0.7 * alpha;
   ctx.beginPath();
   ctx.moveTo(VIEW.W / 2 - 220, VIEW.H * TITLE.close + 62);
   ctx.lineTo(VIEW.W / 2 + 220, VIEW.H * TITLE.close + 62);
   ctx.stroke();
-  ctx.globalAlpha = 1;
+  ctx.globalAlpha = alpha;
   text(ctx, 'A one-lantern crawl through a buried city', VIEW.W / 2, VIEW.H * TITLE.close + 108, TITLE.subtitleSize, PAL.textMuted, 'center', FONT_MONO);
   if (showsPrompt) {
     text(ctx, '— press any key —', VIEW.W / 2, VIEW.H * TITLE.far + 90, 24, PAL.gold, 'center', FONT_TITLE);
   }
+  ctx.restore();
 }
 
 /** Pause veil: darken the frozen frame and say what it is. */

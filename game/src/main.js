@@ -2,8 +2,10 @@
 // (several in a slow frame, none in a fast one); the renderer paints what is there through the
 // camera. The run moves between the title, playing, paused, level-clear card and the run
 // summary. `?seed=N` fixes the world; `?shot=cover|hunt|keys|clear` stages that scene
-// deterministically and holds it, exposing window.__shotInfo for the capture script.
-import { STEP, TILE, VIEW } from './config.js';
+// deterministically and holds it, exposing window.__shotInfo for the capture script; `?prove=N`
+// plays level N through with the real rules and reports how it ended (window.__proveResult).
+// Sound is synthesised in audio.js and starts only after the first user gesture.
+import { AUDIO, PLAYER, STEP, TILE, TITLE, VIEW } from './config.js';
 import { createWorld, EV, setHint, stepWorld } from './world.js';
 import { ACT, createInput } from './input.js';
 import { applyCamera, createCamera, screenToWorld, snapCamera, updateCamera } from './camera.js';
@@ -11,7 +13,11 @@ import { paintScene } from './render/scene.js';
 import { paintDarkness, paintGlow, paintGrain, paintVignette } from './render/lighting.js';
 import { paintHud } from './render/hud.js';
 import { paintLevelClear, paintPaused, paintRunSummary, paintTitle } from './render/screens.js';
-import { stageShot } from './shots.js';
+import { autopilot, stageShot } from './shots.js';
+import {
+  caughtTone, flareHiss, flarePop, flaskPickup, footstep, gateOpen, gateShimmer, heartbeat,
+  isMuted, keyBell, lanternHum, levelSwell, setMuted, shadeThud, startAudio,
+} from './audio.js';
 
 const SCREEN = { TITLE: 'title', PLAY: 'play', PAUSED: 'paused', CLEAR: 'clear', OVER: 'over', SHOT: 'shot' };
 
@@ -74,9 +80,43 @@ function main() {
   let shotCx = 0;
   let shotCy = 0;
   let pendingThrows = [];
+  let gateShimmerGap = 0;
+  let stepGap = 0;
+  let sprintNow = false;
+  let lastHum = -9;
+  let fromTitle = false;
+  let fadeSince = 0;
 
   function announce(message) {
     status.textContent = message;
+  }
+
+  function handleFirstGesture() {
+    startAudio();
+  }
+
+  function announceAndPlay(events) {
+    if (events & EV.DEAD) {
+      announce('The dark found you.');
+      caughtTone();
+    } else if (events & EV.CLEAR) {
+      announce(`Level ${world.level} clear.`);
+      levelSwell();
+    } else if (events & EV.STRIKE) {
+      announce('A shade drinks your oil.');
+      setHint(world, 'A shade drinks your oil');
+      shadeThud();
+    } else if (events & EV.KEY) {
+      keyBell();
+    } else if (events & EV.FLASK) {
+      flaskPickup();
+    } else if (events & EV.FLARE_CAST) {
+      flareHiss();
+    } else if (events & EV.FLARE_LAND) {
+      flarePop();
+    } else if (events & EV.GATE_OPEN) {
+      gateOpen();
+    }
   }
 
   function viewScale() {
@@ -86,6 +126,8 @@ function main() {
 
   function startNewRun() {
     world.reset();
+    fromTitle = true; // the title card dissolves into the maze over 0.4 s
+    fadeSince = performance.now();
     screen = SCREEN.PLAY;
     accumulator = 0;
     screenStart = performance.now();
@@ -115,11 +157,17 @@ function main() {
   function handleActions() {
     const actions = input.takeActions();
     pendingThrows.push(...input.takeClicks());
+    if (actions & ACT.MUTE) {
+      setMuted(!isMuted);
+      announce(isMuted ? 'Muted.  M to unmute.' : 'Sound on.  M to mute.');
+    }
     if (actions & ACT.CONFIRM) {
+      handleFirstGesture();
       if (screen === SCREEN.TITLE) startNewRun();
       else if (screen === SCREEN.CLEAR) startNextLevel();
       else if (screen === SCREEN.OVER) startNewRun();
     } else if (actions & ACT.PAUSE) {
+      handleFirstGesture();
       if (screen === SCREEN.PLAY) {
         screen = SCREEN.PAUSED;
         announce('Paused. The dark waits.');
@@ -133,25 +181,48 @@ function main() {
   function ctlThisStep() {
     const a = input.axes();
     const c = pendingThrows.shift();
+    const p = input.pointer();
     return {
       mx: a.x,
       my: a.y,
       sprint: input.sprint(),
       throwTarget: c ? screenToWorld(cam, c.x, c.y) : null,
+      pointer: p.x >= 0 ? screenToWorld(cam, p.x, p.y) : null,
     };
   }
 
-  function step(delta) {
-    const ctl = ctlThisStep();
-    const events = stepWorld(world, delta, ctl);
-    if (events & EV.DEAD) endRun();
-    else if (events & EV.CLEAR) {
-      screen = SCREEN.CLEAR;
-      screenStart = performance.now();
-      announce(`Level ${world.level} clear.`);
-    } else if (events & EV.STRIKE) {
-      announce('A shade drinks your oil.');
-      setHint(world, 'A shade drinks your oil');
+  /** Ambient audio and the footstep ripples, driven per world-step. */
+  function audioTick(dt) {
+    const sp = Math.hypot(world.player.vx, world.player.vy);
+    if (sp > PLAYER.maxSpeed * AUDIO.strideMin) {
+      stepGap -= dt;
+      if (stepGap <= 0) {
+        stepGap = sprintNow ? AUDIO.strideSprint : AUDIO.strideWalk;
+        footstep(world, sprintNow);
+        // A fading ring of dust at the lamplighter's feet on every step.
+        world.ripples.push({ x: world.player.x, y: world.player.y + 8, t: 0, life: 0.42, maxR: 16, alpha: 0.14 });
+      }
+    } else {
+      stepGap = 0;
+    }
+    // The lantern hum follows the flame at a steady slow cadence.
+    if (world.time - lastHum > 0.5) {
+      lanternHum(world);
+      lastHum = world.time;
+    }
+    heartbeat(world, dt);
+    // The gate's faint pull sounds when the lamplighter nears it.
+    if (world.gate && !world.gate.open) {
+      const d = Math.hypot(world.gate.x - world.player.x, world.gate.y - world.player.y);
+      if (d < 4 * TILE) {
+        gateShimmerGap -= dt;
+        if (gateShimmerGap <= 0) {
+          gateShimmer(Math.max(0, 1 - d / (4 * TILE)));
+          gateShimmerGap = 0.5;
+        }
+      } else {
+        gateShimmerGap = 0;
+      }
     }
   }
 
@@ -162,7 +233,16 @@ function main() {
     handleActions();
     if (screen === SCREEN.PLAY || screen === SCREEN.TITLE) {
       while (accumulator >= STEP) {
-        step(STEP);
+        const ctl = ctlThisStep();
+        sprintNow = ctl.sprint && (ctl.mx !== 0 || ctl.my !== 0);
+        const events = stepWorld(world, STEP, ctl);
+        announceAndPlay(events);
+        if (events & EV.DEAD) endRun();
+        else if (events & EV.CLEAR) {
+          screen = SCREEN.CLEAR;
+          screenStart = performance.now();
+        }
+        audioTick(STEP);
         accumulator -= STEP;
         if (screen !== SCREEN.PLAY && screen !== SCREEN.TITLE) {
           accumulator = 0;
@@ -214,6 +294,11 @@ function main() {
     ctx.setTransform(s, 0, 0, s, ox, oy);
     if (screen === SCREEN.TITLE) {
       paintTitle(ctx, (performance.now() - screenStart) / 1000, true);
+    } else if (fromTitle && screen === SCREEN.PLAY) {
+      // The title's last embers dissolve as the maze appears beneath.
+      const t = (performance.now() - fadeSince) / 1000;
+      paintTitle(ctx, t, false, Math.max(0, 1 - t / TITLE.fadeInSec));
+      if (t * 1000 >= TITLE.fadeInSec * 1000) fromTitle = false;
     } else if (screen === SCREEN.PAUSED) {
       paintPaused(ctx, world);
     } else if (screen === SCREEN.CLEAR) {
@@ -260,8 +345,38 @@ function main() {
     requestAnimationFrame(paint);
   }
 
+  /**
+   * `?prove=N` plays level N end to end under the real rules (the same autopilot the shots use)
+   * and reports the outcome, so a script can prove every level is completable and the gate opens.
+   */
+  function runProve(level) {
+    world.reset();
+    world.startLevel(level);
+    const limit = 420000; // up to ~117 real minutes of game time, far beyond any level
+    for (let i = 0; i < limit; i += 1) {
+      const events = world.step(STEP, autopilot(world));
+      if (events & EV.DEAD) break;
+      if (events & EV.CLEAR) break;
+    }
+    window.__proveResult = {
+      state: world.clearT >= 0 ? 'clear' : world.dying ? 'dead' : 'stuck',
+      level,
+      keys: `${world.keysHeld}/${world.keysTotal}`,
+      gate: world.gate.open ? 'open' : 'locked',
+      oil: Math.round(world.oil),
+      time: Number(world.time.toFixed(1)),
+    };
+    announce(`prove: level ${level} -> ${window.__proveResult.state}`);
+  }
+
   if (shotName) {
     runShot(shotName);
+    return;
+  }
+
+  const proveLevel = params.get('prove');
+  if (proveLevel !== null) {
+    runProve(Number.parseInt(proveLevel, 10) || 1);
     return;
   }
 

@@ -2,9 +2,11 @@
 // seeded walk under a BFS autopilot that follows the shortest corridor path toward the nearest
 // untaken key, then to the gate, so the frame is what a real run looks like at that moment and the
 // same seed always gives the same frame. Nothing is drawn by faking it; objects are only placed by
-// walking there.
-import { STEP, TILE } from './config.js';
+// walking there. The autopilot and flood are exported too, so main.js can drive a scripted
+// play-through of every level to prove the run is completable.
+import { SHADE, STEP, TILE } from './config.js';
 import { isSolid } from './maze.js';
+import { createShade } from './shades.js';
 import { EV, compassTarget } from './world.js';
 
 const DIRS = [
@@ -17,7 +19,7 @@ const MAX_SECONDS = 300;
 const FLARE_BURN = 7;
 
 /** Over-floor BFS distances from every reachable tile to (tx, ty); -1 where unreachable. */
-function floodTo(world, tx, ty) {
+export function floodTo(world, tx, ty) {
   const maze = world.maze;
   const dist = new Int32Array(maze.w * maze.h).fill(-1);
   if (isSolid(maze, tx, ty)) return dist;
@@ -39,52 +41,240 @@ function floodTo(world, tx, ty) {
   return dist;
 }
 
-/**
- * The unit direction of the next hop along the shortest corridor path from the player's tile to
- * (tx, ty). Returns (0,0) when already there or unreachable.
- */
-function pathDirection(world, tx, ty) {
-  const maze = world.maze;
-  const p = world.player;
-  const curX = Math.floor(p.x / TILE);
-  const curY = Math.floor(p.y / TILE);
-  if (curX === tx && curY === ty) return { x: 0, y: 0 };
-  const dist = floodTo(world, tx, ty);
-  if (dist[ty * maze.w + tx] < 0) return { x: 0, y: 0 };
-  // Pick the open neighbour whose flood distance is smallest (and strictly less than here).
+const REFUEL_OIL = 40; // the autopilot detours to an oil flask below this (a real emergency)
+const STRIKE_ROOM = 2; // keep this many tiles clear of an unstunned shade when routing
+const FLARE_THROTTLE = 1.4; // seconds between flare throws, so a spooked player stops clutching the mouse
+const SHADE_RANGE = SHADE.chaseRangeCells * TILE;
+
+/** The nearest untaken oil flask; committed choice preserved across steps to avoid flip-flopping. */
+function nearestFlask(world) {
+  const commit = world._apFlask;
+  if (commit !== undefined) {
+    const f = world.flasks[commit];
+    if (f && !f.taken) return f;
+    world._apFlask = undefined;
+  }
   let best = null;
   let bestD = Infinity;
-  const here = dist[curY * maze.w + curX];
-  for (const { x: dx, y: dy } of DIRS) {
-    const nx = curX + dx;
-    const ny = curY + dy;
-    if (nx < 0 || ny < 0 || nx >= maze.w || ny >= maze.h) continue;
-    const nd = dist[ny * maze.w + nx];
-    if (nd < 0 || nd >= here) continue;
-    if (nd < bestD) {
-      bestD = nd;
-      best = { x: dx, y: dy };
+  for (let i = 0; i < world.flasks.length; i += 1) {
+    const f = world.flasks[i];
+    if (f.taken) continue;
+    const d = Math.hypot(f.x - world.player.x, f.y - world.player.y);
+    if (d < bestD) {
+      bestD = d;
+      best = { i };
     }
   }
-  // Fall back to the wall-cornered direction (no strictly-smaller step): just aim straight at
-  // the tile centre; the world's slide will hug whichever side is open.
-  const ax = (tx + 0.5) * TILE - p.x;
-  const ay = (ty + 0.5) * TILE - p.y;
-  const alen = Math.hypot(ax, ay) || 1;
-  if (!best) return { x: ax / alen, y: ay / alen };
-  return { x: best.x, y: best.y };
+  world._apFlask = best ? best.i : undefined;
+  return best ? world.flasks[best.i] : null;
 }
 
-/** The autopilot's control for one step: BFS-hop to the nearest untaken key, else the gate. */
-function autopilot(world) {
-  const target = compassTarget(world);
-  if (!target) return { mx: 0, my: 0, sprint: false, throwTarget: null };
-  const dir = pathDirection(world, Math.floor(target.x / TILE), Math.floor(target.y / TILE));
-  return { mx: dir.x, my: dir.y, sprint: false, throwTarget: null };
+/**
+ * The nearest untaken key, but committed: once a key is chosen it stays the goal until it is
+ * taken, so two equidistant keys do not make the walker sway for a minute. Mirrors the world's
+ * compassTarget for the feel rules, only sticky for the walk.
+ */
+function stickyTarget(world) {
+  const commit = world._apKey;
+  if (commit !== undefined) {
+    const k = world.keys[commit];
+    if (k && !k.taken) return k;
+    world._apKey = undefined;
+  }
+  let best = null;
+  let bestD = Infinity;
+  for (let i = 0; i < world.keys.length; i += 1) {
+    const k = world.keys[i];
+    if (k.taken) continue;
+    const d = (k.x - world.player.x) ** 2 + (k.y - world.player.y) ** 2;
+    if (d < bestD) {
+      bestD = d;
+      best = i;
+    }
+  }
+  world._apKey = best;
+  return best === null ? null : world.keys[best];
+}
+
+/**
+ * A danger field over the floor: every tile "in the dark" near an unstunned shade costs extra
+ * tiles to route through, so the walker keeps strike-room like a human who sees the eyes go
+ * violet. Signed by the shades' tiles so the field only rebuilds when they actually move.
+ */
+function dangerField(world) {
+  let sig = '';
+  for (const s of world.shades) {
+    sig += `${Math.floor(s.x / TILE)},${Math.floor(s.y / TILE)}${s.stun > 0 ? 'S' : ''};`;
+  }
+  if (world._apDanger && world._apDanger.sig === sig) return world._apDanger;
+  const maze = world.maze;
+  const dz = new Int32Array(maze.w * maze.h);
+  for (const s of world.shades) {
+    if (s.stun > 0) continue;
+    const stx = Math.floor(s.x / TILE);
+    const sty = Math.floor(s.y / TILE);
+    // A tiny radius BFS out from the shade tiles the ring of fear.
+    const queue = [{ x: stx, y: sty, d: 0 }];
+    const seen = new Set([sty * maze.w + stx]);
+    while (queue.length > 0) {
+      const c = queue.shift();
+      if (c.d >= STRIKE_ROOM) continue;
+      for (let i = 0; i < 4; i += 1) {
+        const nx = c.x + (i === 0 ? 1 : i === 1 ? -1 : 0);
+        const ny = c.y + (i === 2 ? 1 : i === 3 ? -1 : 0);
+        if (isSolid(maze, nx, ny)) continue;
+        const ni = ny * maze.w + nx;
+        if (seen.has(ni)) continue;
+        seen.add(ni);
+        dz[ni] = Math.max(dz[ni], (STRIKE_ROOM - c.d) * 4);
+        queue.push({ x: nx, y: ny, d: c.d + 1 });
+      }
+    }
+  }
+  const field = { sig, dz };
+  world._apDanger = field;
+  return field;
+}
+
+/**
+ * The shortest safe corridor path from the player to a goal, routing around the struck room of
+ * any live shade (a weighted Dijkstra where entering a dangerous tile costs extra). Cached and
+ * rebuilt only when the shade constellation or the goal changes.
+ */
+function safePath(world, gx, gy) {
+  const p = world.player;
+  const sx = p.tileX;
+  const sy = p.tileY;
+  const cache = world._apPath;
+  const danger = dangerField(world);
+  if (cache && cache.gx === gx && cache.gy === gy && cache.dangerSig === danger.sig) {
+    // Trim the head the player has already walked.
+    while (cache.steps.length > 0
+      && (cache.steps[0].x === sx && cache.steps[0].y === sy)) cache.steps.shift();
+    if (cache.steps.length > 0) {
+      const h = cache.steps[0];
+      if (Math.abs(h.x - sx) + Math.abs(h.y - sy) === 1 && !isSolid(world.maze, h.x, h.y)) {
+        return cache.steps;
+      }
+    }
+  }
+  const maze = world.maze;
+  const w = maze.w;
+  const cost = new Float64Array(maze.w * maze.h).fill(Infinity);
+  const visited = new Uint8Array(maze.w * maze.h);
+  const prev = new Int32Array(maze.w * maze.h).fill(-1);
+  const start = sy * w + sx;
+  const goal = gy * w + gx;
+  cost[start] = 0;
+  // Simple Dijkstra with a binary-heap-free scan (grids up to 43x43; the maze is small).
+  const open = [start];
+  while (open.length > 0) {
+    let bestI = 0;
+    for (let i = 1; i < open.length; i += 1) if (cost[open[i]] < cost[open[bestI]]) bestI = i;
+    const cur = open.splice(bestI, 1)[0];
+    if (cur === goal) break;
+    if (visited[cur]) continue;
+    visited[cur] = 1;
+    const cx = cur % w;
+    const cy = (cur / w) | 0;
+    for (let i = 0; i < 4; i += 1) {
+      const nx = cx + (i === 0 ? 1 : i === 1 ? -1 : 0);
+      const ny = cy + (i === 2 ? 1 : i === 3 ? -1 : 0);
+      if (isSolid(maze, nx, ny)) continue;
+      const ni = ny * w + nx;
+      if (visited[ni]) continue;
+      const nc = cost[cur] + 1 + danger.dz[ni];
+      if (nc < cost[ni]) {
+        cost[ni] = nc;
+        prev[ni] = cur;
+        open.push(ni);
+      }
+    }
+  }
+  const steps = [];
+  if (cost[goal] < Infinity) {
+    for (let i = goal; i !== start && i !== -1; i = prev[i]) steps.push({ x: i % w, y: (i / w) | 0 });
+    steps.reverse();
+    if (steps.length > 0 && steps[0].x === sx && steps[0].y === sy) steps.shift();
+  }
+  world._apPath = { gx, gy, steps, dangerSig: danger.sig };
+  return steps;
+}
+
+/**
+ * The autopilot's control for one step — a competent lamplighter, played under the real rules:
+ * it plans a shortest SAFE corridor path (Dijkstra over the maze, penalising the tiles near any
+ * unstunned shade so it keeps strike-room, exactly how a human reads the dark), walks toward the
+ * nearest untaken key (committed, so equidistant keys cannot make it sway), refuels at a flask
+ * only when the flame is truly low, and throws a flare at any lit shade that has entered striking
+ * range and is not already stunned. It aims at the CENTRE of the next hop tile, so near corners
+ * the diagonal carries it off the wall exactly as a human's WASD does. Nothing here is free: it
+ * pays oil, walks walls, and can be caught like anyone. `?prove=` rides this to show every level
+ * clears.
+ */
+export function autopilot(world) {
+  const p = world.player;
+
+  // The nearest unstunned shade gets a flare if we have one and it is not already stunned.
+  let throwTarget = null;
+  let nearestD = Infinity;
+  for (const s of world.shades) {
+    if (s.stun > 0) continue;
+    const d = Math.hypot(s.x - p.x, s.y - p.y);
+    if (d < nearestD) nearestD = d;
+  }
+  if (nearestD < SHADE_RANGE && world.time >= (world._apNextFlare ?? 0) && world.flares > 0) {
+    for (const s of world.shades) {
+      if (s.stun > 0) continue;
+      if (Math.hypot(s.x - p.x, s.y - p.y) < SHADE_RANGE) {
+        throwTarget = { x: s.x, y: s.y };
+        world._apNextFlare = world.time + FLARE_THROTTLE;
+        break;
+      }
+    }
+  }
+
+  // Goal: an oil flask when the flame is truly low, else the committed nearest key, else gate.
+  const isRefuelMode = world._apRefuel ?? false;
+  const needsRefuel = world.oil < REFUEL_OIL && world.flasks.some((f) => !f.taken);
+  let refuel = isRefuelMode || needsRefuel;
+  if (refuel) world._apRefuel = true;
+  if (refuel && world.oil >= 75) {
+    refuel = false;
+    world._apRefuel = false;
+    world._apFlask = undefined;
+  }
+  const target = refuel ? nearestFlask(world) : (stickyTarget(world) ?? world.gate);
+
+  let mx = 0;
+  let my = 0;
+  if (target) {
+    const gx = Math.floor(target.x / TILE);
+    const gy = Math.floor(target.y / TILE);
+    const path = safePath(world, gx, gy);
+    if (path.length > 0) {
+      // Aim at the centre of the next hop: the slide scrubs corners and centres the walk.
+      const tx = (path[0].x + 0.5) * TILE;
+      const ty = (path[0].y + 0.5) * TILE;
+      const ax = tx - p.x;
+      const ay = ty - p.y;
+      const alen = Math.hypot(ax, ay) || 1;
+      mx = ax / alen;
+      my = ay / alen;
+    } else if (p.tileX === gx && p.tileY === gy) {
+      // Already on the goal tile: glide onto the pickup / into the gate.
+      const ax = (gx + 0.5) * TILE - p.x;
+      const ay = (gy + 0.5) * TILE - p.y;
+      const alen = Math.hypot(ax, ay) || 1;
+      mx = ax / alen;
+      my = ay / alen;
+    }
+  }
+  return { mx, my, sprint: false, throwTarget, pointer: null };
 }
 
 /** Play the world forward with the autopilot until `stopOn` fires or `seconds` pass. */
-function pilot(world, seconds, stopOn) {
+export function pilot(world, seconds, stopOn) {
   const steps = Math.floor(seconds / STEP);
   for (let i = 0; i < steps; i += 1) {
     const events = world.step(STEP, autopilot(world));
@@ -151,13 +341,12 @@ export function stageShot(name, world) {
     }
     if (world.flares > 0) world.flares -= 1;
     // A shade just outside the flare's light, its far side in the dark.
-    world.shades = [{
-      x: world.player.x + 152,
-      y: world.player.y - 14,
-      dir: world.player.dir,
-      stun: 0,
-      strikeT: 0.42,
-    }];
+    world.shades = [createShade(
+      world.player.x + 152,
+      world.player.y - 14,
+      world.player.dir,
+    )];
+    world.shades[0].strikeT = 0.42;
     world.shake = 0.35;
   } else if (name === 'keys') {
     // Level 3 key chamber: player approaches the locked gate; the remaining keys mark the
