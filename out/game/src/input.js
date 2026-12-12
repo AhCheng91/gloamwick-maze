@@ -2,7 +2,7 @@
 // pause, restart) and pointer clicks for flare throws. All coordinates the game sees are logical
 // (1280x720); the canvas's letterbox rect converts client pixels.
 
-export const ACT = { CONFIRM: 1, PAUSE: 2, RESTART: 4 };
+export const ACT = { CONFIRM: 1, PAUSE: 2, RESTART: 4, MUTE: 8 };
 
 const MOVE_KEYS = new Set([
   'KeyW', 'KeyA', 'KeyS', 'KeyD',
@@ -30,6 +30,7 @@ export function createInput(canvas) {
     }
     held.add(e.code);
     if (e.code === 'Escape') actions |= ACT.PAUSE;
+    else if (e.code === 'KeyM') actions |= ACT.MUTE;
     else if (e.code === 'KeyR') actions |= ACT.RESTART | ACT.CONFIRM;
     else actions |= ACT.CONFIRM;
     if (MOVE_KEYS.has(e.code) || e.code === 'Space') e.preventDefault();

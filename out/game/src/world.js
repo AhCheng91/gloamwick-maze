@@ -3,12 +3,14 @@
 // stepWorld advances it by one fixed step from a control intent ({ mx, my, sprint, throwTarget })
 // and returns a bitmask of events so main.js can announce and switch screens. No rendering here.
 import {
-  FLARE, LIGHT, MAZE, OIL, PLAYER, SCORE, SHADE, TILE, levelKeys, levelShades,
+  FLARE, HINT, LIGHT, OIL, PLAYER, SCORE, SHADE, TILE, levelFlasks, levelKeys, levelPar, levelShades,
 } from './config.js';
-import { bfsDistances, generateMaze, isSolid, openDegree } from './maze.js';
+import { generateMaze, isSolid } from './maze.js';
 import { createRng } from './rng.js';
+import { createShade, stepShade } from './shades.js';
 
 export const EV = {
+  NONE: 0,
   KEY: 1,
   FLASK: 2,
   FLARE_CAST: 4,
@@ -17,11 +19,12 @@ export const EV = {
   GATE_OPEN: 32,
   CLEAR: 64,
   DEAD: 128,
+  FLARE_LAND: 256,
 };
 
 const DYING_SEC = 1.5; // the dark closing in before the run summary
 const STRIKE_FLASH_SEC = 0.6;
-const LANTERN_DIM_SEC = 0.8;
+const LANTERN_DIM_SEC = 0.6; // the customer-facing dim, per spec
 
 /** Centre of a tile in world pixels. */
 export function tileCenter(t) {
@@ -49,6 +52,9 @@ export function circleHitsSolid(maze, x, y, r) {
 
 export function createWorld(seed) {
   const world = { seed: seed >>> 0 };
+  world.reset = (nextSeed) => resetRun(world, nextSeed ?? world.seed);
+  world.startLevel = (level) => startLevel(world, level);
+  world.step = (dt, ctl) => stepWorld(world, dt, ctl);
   resetRun(world, world.seed);
   return world;
 }
@@ -88,7 +94,11 @@ export function startLevel(world, level) {
   world.explored = new Uint8Array(maze.w * maze.h);
   world.flying = [];
   world.burning = [];
+  world.ripples = [];
   world.hint = { text: '', at: -99 };
+  world.hintQueue = [];
+  world.titleFade = 0;
+  world.pointer = null;
   world.ringAngle = -Math.PI / 2;
 
   world.player = {
@@ -147,12 +157,18 @@ export function startLevel(world, level) {
     open: false,
   };
 
-  // Amber flasks wait in dead ends (never the gate's or a key's tile).
+  // Amber flasks wait in dead ends (never the gate's or a key's tile). They nestle in a
+  // mid-band of the maze: far enough that grabbing one is a real detour, near enough that it
+  // is never an epic quest, so a run can always top up without committing minutes of walking.
   const used = new Set([maze.gate.y * maze.w + maze.gate.x, ...chosen.map((t) => t.y * maze.w + t.x)]);
-  const flaskCount = Math.min(2 + Math.floor(level / 3), 4);
+  const flaskCount = levelFlasks(level);
+  const flaskMinCells = 7;
+  const flaskMaxCells = Math.min((maze.w + maze.h) * 0.9, 34);
   world.flasks = maze.deadEnds
-    .filter((t) => !used.has(t.y * maze.w + t.x) && at(t) > 6)
-    .sort((a, b) => at(b) - at(a))
+    .filter((t) => !used.has(t.y * maze.w + t.x)
+      && at(t) > flaskMinCells && at(t) < flaskMaxCells)
+    // Nearest first: the refill is a short hop, not a cross-maze pilgrimage.
+    .sort((a, b) => at(a) - at(b))
     .slice(0, flaskCount)
     .map((t) => ({ x: tileCenter(t.x), y: tileCenter(t.y), taken: false }));
 
@@ -164,32 +180,57 @@ export function startLevel(world, level) {
     if (spare) world.flarePickups.push({ x: tileCenter(spare.x), y: tileCenter(spare.y), taken: false });
   }
 
-  // Shades spawn on far corridor tiles and patrol; none on level 1.
+  // Shades spawn on far corridor tiles and patrol; none on level 1. The maze-graph depth of
+  // that tile (not Euclidean) keeps them off the start corridor until the run has legs.
   world.shades = [];
   const farTiles = [];
+  const enoughDepth = SHADE.minSpawnCells + level; // deeper as the maze grows
   for (let y = 1; y < maze.h - 1; y += 1) {
     for (let x = 1; x < maze.w - 1; x += 1) {
-      if (!isSolid(maze, x, y) && dist[y * maze.w + x] >= SHADE.minSpawnCells * 2) farTiles.push({ x, y });
+      if (!isSolid(maze, x, y) && dist[y * maze.w + x] >= enoughDepth) farTiles.push({ x, y });
     }
   }
   rng.shuffle(farTiles);
-  for (let i = 0; i < levelShades(level) && i < farTiles.length; i += 1) {
+  const shadeCount = levelShades(level);
+  for (let i = 0; i < shadeCount && i < farTiles.length; i += 1) {
     const t = farTiles[i];
-    world.shades.push({
-      x: tileCenter(t.x),
-      y: tileCenter(t.y),
-      dir: rng.range(0, Math.PI * 2),
-      stun: 0,
-      strikeT: 0,
-      rng: createRng((world.seed ^ Math.imul(level * 31 + i, 0x27d4eb2d)) >>> 0),
-    });
+    const rng = createRng((world.seed ^ Math.imul(level * 31 + i, 0x27d4eb2d)) >>> 0);
+    world.shades.push(createShade(tileCenter(t.x), tileCenter(t.y), rng.range(0, Math.PI * 2), rng));
   }
 
-  setHint(world, level === 1 ? 'WASD or arrows to walk — follow the compass ring' : `Level ${level}: the maze grows`);
+  if (level === 1) {
+    world.hint = { text: HINT.move, at: 0.25 };
+    world.hintQueue = [HINT.keys];
+  } else {
+    setHint(world, HINT.keys);
+  }
 }
 
 export function setHint(world, text) {
+  if (world.hintQueue.length > 0) {
+    world.hintQueue.push(text);
+    return; // a queued hint is still on its timer; keep the queue order
+  }
   world.hint = { text, at: world.time };
+}
+
+/**
+ * A short-lived hint that is skippable: if a hint is already showing, this newest message
+ * takes the slot; otherwise queue it behind the showing one and show it when that clears.
+ */
+export function pushHint(world, text) {
+  if (world.time - world.hint.at < HINT.hintMs / 1000) {
+    world.hintQueue.push(text);
+  } else {
+    world.hint = { text, at: world.time };
+  }
+}
+
+/** Age the hint queue: when the showing hint's time is up, the next queued line slides in. */
+function ageHints(world) {
+  while (world.hintQueue.length > 0 && world.time - world.hint.at > HINT.hintMs / 1000) {
+    world.hint = { text: world.hintQueue.shift(), at: world.time };
+  }
 }
 
 /** Current lantern light radius in px: shrinks with oil, flickers worse when low, dims on strikes. */
@@ -281,10 +322,13 @@ function stepPickups(world) {
       key.discovered = true;
       world.keysHeld += 1;
       events |= EV.KEY;
-      setHint(world, world.keysHeld === world.keysTotal ? 'The gate is open — find the cyan light' : `Rune key ${world.keysHeld} of ${world.keysTotal}`);
+      pushHint(world, world.keysHeld === world.keysTotal
+        ? 'The gate is open — find the cyan light'
+        : `${world.keysHeld} of ${world.keysTotal} rune keys`);
       if (world.keysHeld === world.keysTotal && !world.gate.open) {
         world.gate.open = true;
         world.shake = Math.max(world.shake, 0.7);
+        world.ripples.push({ x: world.gate.x, y: world.gate.y, t: 0, life: 1.1, maxR: 60, alpha: 0.42 });
         events |= EV.GATE_OPEN;
       }
     }
@@ -294,7 +338,7 @@ function stepPickups(world) {
       flask.taken = true;
       world.oil = Math.min(OIL.max, world.oil + OIL.flaskAmount);
       events |= EV.FLASK;
-      setHint(world, `+${OIL.flaskAmount} oil`);
+      pushHint(world, `+${OIL.flaskAmount} oil`);
     }
   }
   for (const pickup of world.flarePickups) {
@@ -302,7 +346,7 @@ function stepPickups(world) {
       pickup.taken = true;
       world.flares += 1;
       events |= EV.FLARE_PICKUP;
-      setHint(world, 'A spare flare');
+      pushHint(world, 'A spare flare');
     }
   }
   return events;
@@ -315,88 +359,91 @@ function stepFlares(world, dt, ctl) {
     const dx = ctl.throwTarget.x - world.player.x;
     const dy = ctl.throwTarget.y - world.player.y;
     const d = Math.hypot(dx, dy) || 1;
+    const range = Math.min(d, FLARE.maxCells * TILE);
     world.flying.push({
       x: world.player.x,
       y: world.player.y,
-      vx: (dx / d) * FLARE.flySpeed,
-      vy: (dy / d) * FLARE.flySpeed,
-      left: Math.min(d, FLARE.maxCells * TILE),
+      tx: world.player.x + (dx / d) * range, // the landing point the arc peaks over
+      ty: world.player.y + (dy / d) * range,
+      left: range / FLARE.flySpeed,
     });
     events |= EV.FLARE_CAST;
+    pushHint(world, 'A flare stuns the dark things');
   }
   const stillFlying = [];
   for (const f of world.flying) {
-    const step = FLARE.flySpeed * dt;
-    f.x += f.vx * dt;
-    f.y += f.vy * dt;
-    f.left -= step;
+    f.left -= dt;
     if (f.left <= 0 || circleHitsSolid(world.maze, f.x, f.y, 4)) {
-      world.burning.push({ x: f.x, y: f.y, t: FLARE.burnSec });
+      const landed = { x: f.x, y: f.y, t: FLARE.burnSec, sparks: [], sparkT: 0 };
+      for (let i = 0; i < FLARE.sparks.count; i += 1) {
+        const a = (i / FLARE.sparks.count) * Math.PI * 2 + world.time * 1.3;
+        landed.sparks.push({
+          x: f.x,
+          y: f.y,
+          vx: Math.cos(a) * FLARE.sparks.speed * (0.6 + ((i * 7) % 10) / 10),
+          vy: Math.sin(a) * FLARE.sparks.speed * (0.6 + ((i * 3) % 10) / 10) - 30,
+          life: FLARE.sparks.life * (0.7 + ((i * 5) % 6) / 10),
+          t: 0,
+        });
+      }
+      world.burning.push(landed);
+      world.ripples.push({ x: f.x, y: f.y, t: 0, life: 0.9, maxR: 46, alpha: 0.3 });
+      events |= EV.FLARE_LAND;
       const fr = LIGHT.flareCells * TILE;
       for (const shade of world.shades) {
         if (Math.hypot(shade.x - f.x, shade.y - f.y) < fr) shade.stun = FLARE.stunSec;
       }
     } else {
-      stillFlying.push(f);
+      const step = FLARE.flySpeed * dt;
+      const relX = f.tx - world.player.x;
+      const relY = f.ty - world.player.y;
+      const dirX = Math.abs(relX) > 1 ? Math.sign(relX) : 0;
+      const dirY = Math.abs(relY) > 1 ? Math.sign(relY) : 0;
+      f.x += dirX * step;
+      f.y += dirY * step;
     }
   }
   world.flying = stillFlying;
-  for (const b of world.burning) b.t -= dt;
+  for (const b of world.burning) {
+    b.t -= dt;
+    for (const spark of b.sparks) {
+      spark.t += dt;
+      spark.x += spark.vx * dt;
+      spark.y += spark.vy * dt;
+      spark.vy += 130 * dt; // sparks fall a touch as they gutter
+    }
+    b.sparks = b.sparks.filter((s) => s.t < s.life);
+  }
   world.burning = world.burning.filter((b) => b.t > 0);
   return events;
 }
 
 function stepShades(world, dt) {
-  const p = world.player;
   let events = 0;
-  const chaseRange = SHADE.chaseRangeCells * TILE;
   for (const shade of world.shades) {
-    if (shade.stun > 0) {
-      shade.stun -= dt;
-      continue;
-    }
-    const dx = p.x - shade.x;
-    const dy = p.y - shade.y;
-    const dist = Math.hypot(dx, dy);
-    let vx;
-    let vy;
-    if (dist < chaseRange && dist > 1 && !world.dying) {
-      const s = SHADE.chaseCells * TILE;
-      vx = (dx / dist) * s;
-      vy = (dy / dist) * s;
-    } else {
-      // Patrol: keep the heading until a wall blocks it, then pick an open one.
-      const s = SHADE.patrolCells * TILE;
-      const probeX = shade.x + Math.cos(shade.dir) * TILE * 0.7;
-      const probeY = shade.y + Math.sin(shade.dir) * TILE * 0.7;
-      if (circleHitsSolid(world.maze, probeX, probeY, 10)) {
-        const options = [];
-        for (let i = 0; i < 4; i += 1) {
-          const a = (Math.PI / 2) * i;
-          if (!circleHitsSolid(world.maze, shade.x + Math.cos(a) * TILE * 0.7, shade.y + Math.sin(a) * TILE * 0.7, 10)) options.push(a);
-        }
-        shade.dir = options.length > 0 ? shade.rng.pick(options) : shade.dir + Math.PI;
-      } else if (shade.rng.chance(0.012) && openDegree(world.maze, Math.floor(shade.x / TILE), Math.floor(shade.y / TILE)) > 2) {
-        shade.dir += shade.rng.pick([-Math.PI / 2, Math.PI / 2]);
+    const strike = stepShade(world, shade, dt);
+    if (strike & EV.STRIKE) {
+      const p = world.player;
+      if (world.invuln <= 0 && !world.dying) {
+        world.oil = Math.max(0, world.oil - SHADE.contactOil);
+        world.invuln = PLAYER.invulnSec;
+        world.strikeFlash = STRIKE_FLASH_SEC;
+        world.lanternDim = LANTERN_DIM_SEC;
+        world.shake = Math.max(world.shake, 1);
+        const dx = p.x - shade.x;
+        const dy = p.y - shade.y;
+        const d = Math.hypot(dx, dy) || 1;
+        p.vx += (dx / d) * SHADE.knockback;
+        p.vy += (dy / d) * SHADE.knockback;
+        // Nudge the lamplighter a clear cell back along the line of the strike so the
+        // knock lands and reads; sliding keeps the nudge from ever entering a wall.
+        const kb = SHADE.knockbackCell * TILE;
+        slide(world.maze, p, -dx / d * kb, -dy / d * kb, p.radius);
+        events |= EV.STRIKE;
+        pushHint(world, 'A shade drinks your oil');
       }
-      vx = Math.cos(shade.dir) * s;
-      vy = Math.sin(shade.dir) * s;
-    }
-    slide(world.maze, shade, vx * dt, vy * dt, 11);
-
-    shade.strikeT = Math.max(0, shade.strikeT - dt);
-    if (!world.dying && world.invuln <= 0 && dist < p.radius + 13) {
-      world.oil = Math.max(0, world.oil - SHADE.contactOil);
-      world.invuln = PLAYER.invulnSec;
-      world.strikeFlash = STRIKE_FLASH_SEC;
-      world.lanternDim = LANTERN_DIM_SEC;
-      world.shake = Math.max(world.shake, 1);
-      shade.strikeT = STRIKE_FLASH_SEC;
-      const away = dist > 1 ? dist : 1;
-      p.vx += (dx / away) * SHADE.knockback;
-      p.vy += (dy / away) * SHADE.knockback;
-      events |= EV.STRIKE;
-      setHint(world, 'A shade drinks your oil');
+    } else {
+      shade.strikeT = Math.max(0, shade.strikeT - dt);
     }
   }
   return events;
@@ -422,7 +469,7 @@ function finishLevel(world) {
   world.explored.fill(1);
   world.clearT = 0;
   world.levelsCleared += 1;
-  const par = SCORE.parBaseSec + SCORE.parPerLevelSec * world.level;
+  const par = levelPar(world.level);
   const timeBonus = Math.max(0, Math.round((par - world.time) * SCORE.bonusPerSecUnderPar));
   const score = world.keysTotal * SCORE.perKey
     + Math.round(world.oil) * SCORE.perOil
@@ -452,6 +499,12 @@ export function stepWorld(world, dt, ctl) {
   world.invuln = Math.max(0, world.invuln - dt);
   world.strikeFlash = Math.max(0, world.strikeFlash - dt);
   world.lanternDim = Math.max(0, world.lanternDim - dt);
+  world.shake = Math.max(0, world.shake - dt * 2.4);
+  world.titleFade = Math.min(1, world.titleFade + dt);
+  for (const rip of world.ripples) rip.t += dt;
+  world.ripples = world.ripples.filter((r) => r.t < r.life);
+  ageHints(world);
+  if (ctl) world.pointer = ctl.pointer ?? null;
 
   if (world.clearT >= 0) {
     world.clearT += dt;
